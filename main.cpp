@@ -1,11 +1,16 @@
 #ifndef _HAS_STD_BYTE
 #define _HAS_STD_BYTE 0
 #endif
+
 #include <mysql.h>
 #include <iostream>
 #include <string>
 #include <vector>
 #include <stdexcept>
+#include <iomanip>
+#include <cctype>
+
+// Inclusión de las clases del proyecto
 #include "Cliente.h"
 #include "Empleado.h"
 #include "Producto.h"
@@ -13,127 +18,176 @@
 
 using namespace std;
 
-// --- CONTROLADOR DE FLUJO DE FACTURACIÓN ---
+// Prototipos de funciones para mantener el orden del archivo
+void dibujarInterfazFactura(char serie, int no_fact, const string& nit, const Cliente& c, const Empleado& emp, const vector<Carrito>& carrito);
+void menu_ventas();
+void menu_clientes();
+void sub_menu_empleados();
+void sub_menu_clientes();
+
+// =========================================================================
+// FUNCIÓN AUXILIAR: DIBUJA EL FORMATO LIMPIO DE LA FACTURA EN CASCADA
+// =========================================================================
+void dibujarInterfazFactura(char serie, int no_fact, const string& nit, const Cliente& c, const Empleado& emp, const vector<Carrito>& carrito) {
+    system("cls");
+    cout << "==========================================================" << endl;
+    cout << "                   S U P E R M E R C A D O                 " << endl;
+    cout << "==========================================================" << endl;
+    cout << "Factura Serie: " << serie << "   No. Factura: " << no_fact << endl;
+    cout << "Cliente:       " << c.getNombres() << " " << c.getApellidos() << " | NIT: " << nit << endl;
+    cout << "Cajero:        " << emp.getNombres() << " " << emp.getApellidos() << endl;
+    cout << "----------------------------------------------------------" << endl;
+    cout << left << setw(6) << "Cant." << setw(25) << "| Descripcion" << setw(12) << "| P. Unit" << "| Subtotal" << endl;
+    cout << "----------------------------------------------------------" << endl;
+
+    double total_acumulado = 0.0;
+    for (auto const& item : carrito) {
+        double sub = item.cantidad * item.precio_unitario;
+        total_acumulado += sub;
+
+        string desc_corta = item.nombre_producto;
+        if (desc_corta.length() > 22) desc_corta = desc_corta.substr(0, 19) + "...";
+
+        cout << left << setw(6) << item.cantidad
+            << "| " << setw(23) << desc_corta
+            << "| Q" << setw(9) << fixed << setprecision(2) << item.precio_unitario
+            << "| Q" << sub << endl;
+    }
+    cout << "----------------------------------------------------------" << endl;
+    cout << right << setw(48) << "TOTAL ACUMULADO: Q" << total_acumulado << endl;
+    cout << "==========================================================" << endl;
+}
+// =========================================================================
+// 1. CONTROLADOR DE FLUJO DE FACTURACIÓN (PUNTO DE VENTA)
+// =========================================================================
 void menu_ventas() {
     Venta v; Cliente c; Producto p; Empleado emp; vector<Carrito> mi_carrito;
     string nit_buscado; int id_emp, id_prod, cant, no_fact; char serie, agregar_mas;
 
     system("cls");
-    cout << "===== MODULO DE FACTURACION (PUNTO DE VENTA) =====" << endl;
+    cout << "===== INICIALIZANDO SESION DE FACTURACION =====" << endl;
 
-    // REQUERIMIENTO 2: Visualizar información del cliente
     cout << "Ingrese NIT del Cliente: "; cin >> nit_buscado;
-    if (!c.buscarNit(nit_buscado)) {
-        cout << "\n[Aviso] El cliente no existe. Registrelo en la gestion de clientes." << endl;
-        system("pause"); return;
-    }
-    cout << ">> Cliente: " << c.getNombres() << " " << c.getApellidos() << " | ID: " << c.getId() << "\n" << endl;
+    cin.ignore(10000, '\n');
 
-    // REQUERIMIENTO 1: Visualizar nombre del cajero/empleado
+    // Si el cliente no existe, se abre el subproceso para registrarlo en caliente
+    if (!c.buscarNit(nit_buscado)) {
+        cout << "\n[?] El cliente no esta registrado. ¿Desea registrarlo ahora? (s/n): ";
+        char resp; cin >> resp;
+        cin.ignore(10000, '\n');
+
+        if (resp == 's' || resp == 'S') {
+            string nom, ape, dir, tel, mail; int gen;
+            cout << "\n--- REGISTRO DE NUEVO CLIENTE ---" << endl;
+            cout << "Nombres: "; getline(cin, nom);
+            cout << "Apellidos: "; getline(cin, ape);
+            cout << "Direccion: "; getline(cin, dir);
+            cout << "Telefono (8 digitos): "; getline(cin, tel);
+            cout << "Genero (0:F, 1:M): "; cin >> gen; cin.ignore(10000, '\n');
+            cout << "Correo: "; getline(cin, mail);
+
+            try {
+                c = Cliente(nom, ape, dir, tel, gen, nit_buscado, mail);
+                if (c.crear()) {
+                    cout << ">> [OK] Cliente guardado y seleccionado para la venta." << endl;
+                    c.buscarNit(nit_buscado); // Recarga para amarrar el ID autogenerado
+                    system("pause");
+                }
+                else {
+                    cout << "xx Error: No se pudo guardar el cliente. Venta abortada. xx" << endl;
+                    system("pause"); return;
+                }
+            }
+            catch (const std::invalid_argument& e) {
+                cout << "\nxx Registro cancelado: " << e.what() << " xx" << endl;
+                system("pause"); return;
+            }
+        }
+        else {
+            cout << "\n[Aviso] No se puede facturar a un cliente no registrado." << endl;
+            system("pause"); return;
+        }
+    }
+
+    // Validación del Cajero
     cout << "ID del Empleado (Cajero): "; cin >> id_emp;
+    cin.ignore(10000, '\n');
     if (!emp.buscarPorId(id_emp)) {
         cout << "\nxx Error: El ID de empleado no existe. xx" << endl;
         system("pause"); return;
     }
-    cout << ">> Cajero Activo: " << emp.getNombres() << " " << emp.getApellidos() << "\n" << endl;
 
-    // REQUERIMIENTO 3: Serie y número de factura automáticos
-    cout << "Serie de Factura a emitir (Ej: A, B, C): "; cin >> serie;
-    no_fact = v.obtenerSiguienteNumeroFactura(serie);
-    cout << ">> Generando de forma automatica -> Factura No: " << no_fact << " (Serie " << serie << ")\n" << endl;
-    system("pause");
+    // =========================================================================
+    // CAMBIO APLICADO: SERIE AUTOMÁTICA Y FIJA 'A'
+    // =========================================================================
+    serie = 'A'; // Se asigna automáticamente la Serie A
+    no_fact = v.obtenerSiguienteNumeroFactura(serie); // El sistema busca el correlativo para la Serie A
 
+    // BUCLE DE CARGA DE PRODUCTOS EN CASCADA
     do {
-        system("cls");
-        cout << "--- AGREGANDO PRODUCTOS AL CARRITO ---" << endl;
-        p.leer(); // Muestra el inventario disponible
+        // Redibujamos la factura limpia arriba
+        dibujarInterfazFactura(serie, no_fact, nit_buscado, c, emp, mi_carrito);
 
-        cout << "\nID del Producto: "; cin >> id_prod;
+        cout << "\n[Area de Entrada] -> Ingrese ID del Producto: ";
+        if (!(cin >> id_prod)) { cin.clear(); cin.ignore(10000, '\n'); continue; }
 
-        // REQUERIMIENTO 4: Mostrar nombre y precio automáticamente al ingresar ID
         if (p.buscarPorId(id_prod)) {
-            cout << ">> Producto Seleccionado: " << p.getProducto() << endl;
-            cout << ">> Precio Unitario:       Q" << p.getPrecioVenta() << endl;
-            cout << ">> Stock Disponible:      " << p.getExistencia() << " unidades." << endl;
+            // Muestra de control temporal de stock (Desaparecerá al limpiar la pantalla)
+            cout << "   -> [STOCK] " << p.getProducto() << " | Precio: Q" << p.getPrecioVenta() << " | Disponible: " << p.getExistencia() << " u." << endl;
+            cout << "   -> Ingrese Cantidad: "; cin >> cant;
 
-            cout << "\nCantidad a comprar: "; cin >> cant;
-
-            if (cant <= p.getExistencia()) {
-                // REQUERIMIENTO 5: Multiplicar precio * cantidad y generar total del producto
-                double subtotal_producto = p.getPrecioVenta() * cant;
-                cout << ">> TOTAL DE ESTE PRODUCTO: Q" << subtotal_producto << endl;
-
-                // Guardamos en el vector incluyendo el nombre del producto
+            if (cant > 0 && cant <= p.getExistencia()) {
                 mi_carrito.push_back({ id_prod, p.getProducto(), cant, p.getPrecioVenta() });
-                cout << "\n[OK] Agregado exitosamente al carrito." << endl;
+
+                // Redibujamos inmediatamente para mostrar la nueva línea en formato factura limpio
+                dibujarInterfazFactura(serie, no_fact, nit_buscado, c, emp, mi_carrito);
             }
             else {
-                cout << "\nxx Error: Inventario insuficiente. El stock es de: " << p.getExistencia() << " xx" << endl;
+                cout << "\nxx Error: Cantidad no valida o superior al stock. xx" << endl;
+                system("pause");
             }
         }
         else {
-            cout << "\nxx Error: El ID de producto ingresado no existe. xx" << endl;
+            cout << "\nxx Error: El ID de producto no existe. xx" << endl;
+            system("pause");
         }
 
-        cout << "\n¿Desea agregar otro producto? (s/n): "; cin >> agregar_mas;
-    } while (agregar_mas == 's' || agregar_mas == 'S');
+        cout << "\n¿Desea escanear otro producto? (s/n): "; cin >> agregar_mas;
+        cin.ignore(10000, '\n');
 
-    // GENERACIÓN E IMPRESIÓN DE LA FACTURA FINAL EN PANTALLA Y EN BASE DE DATOS
-    if (!mi_carrito.empty()) {
-        system("cls");
-        cout << "==========================================================" << endl;
-        cout << "                   S U P E R M E R C A D O                 " << endl;
-        cout << "==========================================================" << endl;
-        cout << "Factura Serie: " << serie << "   No. Factura: " << no_fact << endl;
-        cout << "Cliente:       " << c.getNombres() << " " << c.getApellidos() << " | NIT: " << nit_buscado << endl;
-        cout << "Cajero ID:     " << id_emp << " - " << emp.getNombres() << endl;
-        cout << "----------------------------------------------------------" << endl;
-        cout << "Cant. | Descripcion                 | P. Unit | Subtotal  " << endl;
-        cout << "----------------------------------------------------------" << endl;
+    } while ((agregar_mas == 's' || agregar_mas == 'S') || mi_carrito.empty());
 
-        double total_general = 0.0;
-        for (auto const& item : mi_carrito) {
-            double sub = item.cantidad * item.precio_unitario;
-            total_general += sub;
+    // IMPRESIÓN FINAL DEFINITIVA Y EXCLUSIVA DE LA FACTURA
+    dibujarInterfazFactura(serie, no_fact, nit_buscado, c, emp, mi_carrito);
+    cout << "                 [CIERRE COMPLETO DE FACTURA]              " << endl;
+    cout << "==========================================================" << endl;
+    cout << "\nGuardando transaccion en el servidor MySQL..." << endl;
 
-            // Ajustamos espacios para simular una impresión estética de ticket
-            string desc = item.nombre_producto;
-            if (desc.length() > 25) desc = desc.substr(0, 22) + "...";
-            else desc.append(25 - desc.length(), ' ');
-
-            cout << item.cantidad << "      " << desc << "   Q" << item.precio_unitario << "    Q" << sub << endl;
-        }
-
-        cout << "----------------------------------------------------------" << endl;
-        cout << "                                    TOTAL FINAL: Q" << total_general << endl;
-        cout << "==========================================================\n" << endl;
-
-        cout << "Procesando transaccion en Base de Datos..." << endl;
-        v.ejecutarVenta(c.getId(), id_emp, serie, no_fact, mi_carrito);
-    }
-    else {
-        cout << "\n[Aviso] Venta cancelada. El carrito de compras esta vacio." << endl;
-    }
+    v.ejecutarVenta(c.getId(), id_emp, serie, no_fact, mi_carrito);
     system("pause");
 }
 
-// --- GESTIÓN DE CLIENTES ---
+// =========================================================================
+// 2. GESTIÓN INDEPENDIENTE DE CLIENTES
+// =========================================================================
 void menu_clientes() {
     Cliente c; int op; string n, a, ni, dir, tel, mail; int gen;
     system("cls");
     cout << "--- GESTION DE CLIENTES ---\n1. Ver Listado\n2. Nuevo Cliente\n3. Regresar\nOpcion: ";
-    cin >> op; cin.ignore();
+    cin >> op; cin.ignore(10000, '\n');
 
     if (op == 1) { c.leer(); system("pause"); }
     if (op == 2) {
         cout << "NIT: "; getline(cin, ni);
-        if (c.buscarNit(ni)) { cout << "El NIT ya existe." << endl; }
+        if (c.buscarNit(ni)) {
+            cout << "El NIT ya se encuentra registrado en el sistema." << endl;
+        }
         else {
             cout << "Nombres: "; getline(cin, n);
             cout << "Apellidos: "; getline(cin, a);
             cout << "Direccion: "; getline(cin, dir);
             cout << "Telefono: "; getline(cin, tel);
-            cout << "Genero (1=M, 0=F): "; cin >> gen; cin.ignore();
+            cout << "Genero (1=M, 0=F): "; cin >> gen; cin.ignore(10000, '\n');
             cout << "Correo Electronico: "; getline(cin, mail);
 
             try {
@@ -148,7 +202,9 @@ void menu_clientes() {
     }
 }
 
-// --- SUB-MENÚ EXCLUSIVO PARA EMPLEADOS (ROL 1) ---
+// =========================================================================
+// 3. SUB-MENÚ EXCLUSIVO PARA EMPLEADOS (ROL ADMINISTRATIVO)
+// =========================================================================
 void sub_menu_empleados() {
     Empleado emp; int id_emp; string pass_cui;
     system("cls");
@@ -160,7 +216,7 @@ void sub_menu_empleados() {
     cout << "Contraseña (CUI): "; getline(cin, pass_cui);
 
     if (!emp.autenticar(id_emp, pass_cui)) {
-        cout << "\n[RECHAZADO] No posee permisos para modificar inventario.\n" << endl;
+        cout << "\n[RECHAZADO] Credenciales incorrectas o sin permisos.\n" << endl;
         system("pause"); return;
     }
 
@@ -173,21 +229,22 @@ void sub_menu_empleados() {
         cout << "3. Administrar Clientes" << endl;
         cout << "4. Cerrar Sesion Administrativa" << endl;
         cout << "----------------------------------------" << endl;
-        cout << "Seleccione: "; cin >> op; cin.ignore();
+        cout << "Seleccione: "; cin >> op; cin.ignore(10000, '\n');
 
         if (op == 2) {
             string pr, ds, img; int mr, st; double cst, vnt;
             cout << "Producto: "; getline(cin, pr);
-            cout << "ID Marca: "; cin >> mr; cin.ignore();
+            cout << "ID Marca: "; cin >> mr; cin.ignore(10000, '\n');
             cout << "Descripcion: "; getline(cin, ds);
             cout << "Imagen (nombre archivo): "; getline(cin, img);
             cout << "Precio Costo: "; cin >> cst;
             cout << "Precio Venta: "; cin >> vnt;
             cout << "Existencia Inicial: "; cin >> st;
+            cin.ignore(10000, '\n');
 
             try {
                 Producto nuevoP(pr, mr, ds, img, cst, vnt, st);
-                if (nuevoP.crear()) cout << ">> Producto agregado al inventario." << endl;
+                if (nuevoP.crear()) cout << ">> Producto agregado al inventario con exito." << endl;
             }
             catch (const std::invalid_argument& e) {
                 cout << "Error de ingreso: " << e.what() << endl;
@@ -199,7 +256,9 @@ void sub_menu_empleados() {
     } while (op != 4);
 }
 
-// --- SUB-MENÚ EXCLUSIVO PARA CLIENTES (ROL 2) ---
+// =========================================================================
+// 4. SUB-MENÚ EXCLUSIVO PARA PERFIL CLIENTE / ATENCIÓN
+// =========================================================================
 void sub_menu_clientes() {
     int op;
     do {
@@ -212,6 +271,8 @@ void sub_menu_clientes() {
         cout << "3. Regresar" << endl;
         cout << "----------------------------------------" << endl;
         cout << "Seleccione una opcion: "; cin >> op;
+        cin.ignore(10000, '\n');
+
         switch (op) {
         case 1: { Producto p; p.leer(); system("pause"); break; }
         case 2: menu_ventas(); break;
@@ -219,7 +280,9 @@ void sub_menu_clientes() {
     } while (op != 3);
 }
 
-// --- ENTRADA PRINCIPAL ---
+// =========================================================================
+// 5. ENTRADA PRINCIPAL DEL SISTEMA
+// =========================================================================
 int main() {
     int m_op;
     do {
@@ -232,12 +295,19 @@ int main() {
         cout << "3. Apagar terminal" << endl;
         cout << "----------------------------------------" << endl;
         cout << "Seleccione un perfil: ";
-        if (!(cin >> m_op)) { cin.clear(); cin.ignore(10000, '\n'); continue; }
+
+        if (!(cin >> m_op)) {
+            cin.clear();
+            cin.ignore(10000, '\n');
+            continue;
+        }
+        cin.ignore(10000, '\n');
 
         switch (m_op) {
         case 1: sub_menu_empleados(); break;
         case 2: sub_menu_clientes(); break;
         }
     } while (m_op != 3);
+
     return 0;
 }
